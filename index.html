@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>LLM Agent POC - Real OpenAI Integration</title>
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet" />
+  <style>
+    body { max-width: 700px; margin: 30px auto; }
+    #conversation { height: 380px; overflow-y: auto; background: #f8f9fa; padding: 10px; border-radius: 5px; border: 1px solid #ddd; white-space: pre-wrap;}
+    #inputArea { margin-top: 15px; }
+  </style>
+</head>
+<body>
+  <h2>LLM Agent Proof-of-Concept</h2>
+
+  <div id="alerts"></div>
+
+  <label for="modelSelect" class="form-label">Choose LLM Model</label>
+  <select id="modelSelect" class="form-select mb-3" aria-label="Select LLM Model">
+    <option value="gpt-4" selected>OpenAI GPT-4</option>
+    <option value="gpt-3.5-turbo">OpenAI GPT-3.5 Turbo</option>
+  </select>
+
+  <div id="conversation" aria-live="polite" aria-atomic="true"></div>
+
+  <div id="inputArea" class="input-group">
+    <input type="text" id="userInput" class="form-control" placeholder="Enter your message and press Send..." aria-label="User input"/>
+    <button id="sendBtn" class="btn btn-primary">Send</button>
+  </div>
+
+  <script>
+    // IMPORTANT: Replace this with your own OpenAI API key to enable LLM usage.
+    const openAIKey = 'enter your api key here'; // <--- INSTRUCTIONS: Put your key here (never commit a real one)!
+
+    let conversation = [];
+    let isProcessing = false;
+
+    function escapeHtml(text) {
+      return text.replace(/[&<>"']/g, function(match) {
+        const map = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+        return map[match];
+      });
+    }
+
+    function showAlert(message, type = 'danger') {
+      const alertsDiv = document.getElementById('alerts');
+      alertsDiv.innerHTML = `<div class="alert alert-${type} alert-dismissible fade show" role="alert">
+        ${escapeHtml(message)}
+        <button type="button" class="btn-close" aria-label="Close" onclick="this.parentElement.style.display='none';"></button>
+      </div>`;
+    }
+
+    function clearAlert() {
+      document.getElementById('alerts').innerHTML = '';
+    }
+
+    function addMessage(sender, text) {
+      conversation.push({ sender, text });
+      renderConversation();
+    }
+
+    function renderConversation() {
+      const convDiv = document.getElementById('conversation');
+      convDiv.innerHTML = conversation.map(msg => {
+        let colorClass = '';
+        if (msg.sender === 'User') colorClass = 'text-primary';
+        else if (msg.sender === 'Agent') colorClass = 'text-success';
+        else if (msg.sender === 'Tool') colorClass = 'text-warning';
+        return `<div class="${colorClass}"><strong>${msg.sender}:</strong> ${escapeHtml(msg.text)}</div>`;
+      }).join('');
+      convDiv.scrollTop = convDiv.scrollHeight;
+    }
+
+    // Call OpenAI ChatCompletion API with functions for tool calls
+    async function callOpenAI(messages) {
+      clearAlert();
+
+      // If key is missing, show alert and do nothing!
+      if (!openAIKey || openAIKey === 'enter your api key here') {
+        showAlert('No OpenAI API Key provided. Please add your own API key to index.html for the app to work.');
+        throw new Error('Missing API Key');
+      }
+
+      const model = document.getElementById('modelSelect').value;
+
+      const functions = [
+        {
+          name: "google_search",
+          description: "Search Google and return snippet results",
+          parameters: {
+            type: "object",
+            properties: { query: { type: "string", description: "Search query" } },
+            required: ["query"],
+          },
+        },
+        {
+          name: "aipipe",
+          description: "Run AI Pipe workflow proxy",
+          parameters: {
+            type: "object",
+            properties: { task: { type: "string", description: "Task/workflow name" } },
+            required: ["task"],
+          },
+        },
+        {
+          name: "js_execution",
+          description: "Run provided JS code securely",
+          parameters: {
+            type: "object",
+            properties: { code: { type: "string", description: "JS code to execute" } },
+            required: ["code"],
+          },
+        },
+      ];
+
+      const payload = {
+        model,
+        messages,
+        functions,
+        function_call: "auto"
+      };
+
+      const response = await fetch("https://api.openai.com/v1/chat/completions", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${openAIKey}`
+        },
+        body: JSON.stringify(payload)
+      });
+
+      if (!response.ok) {
+        const err = await response.json();
+        throw new Error(err.error?.message || 'OpenAI API error');
+      }
+
+      const data = await response.json();
+      return data.choices[0].message;
+    }
+
+    async function handleToolCall(function_call) {
+      const { name, arguments: argsStr } = function_call;
+      let args;
+      try {
+        args = JSON.parse(argsStr);
+      } catch (e) {
+        showAlert("Invalid tool call arguments: " + e.message);
+        return null;
+      }
+
+      if (name === "google_search") {
+        return await realGoogleSearch(args.query);
+      } else if (name === "aipipe") {
+        return await realAIPipeCall(args.task);
+      } else if (name === "js_execution") {
+        return await jsCodeExecution(args.code);
+      } else {
+        showAlert(`Unknown function call: ${name}`);
+        return null;
+      }
+    }
+
+    // Replace these with your real API calls
+
+    async function realGoogleSearch(query) {
+      await delay(800);
+      return `Google Search results for "${query}":\n- Result 1 snippet...\n- Result 2 snippet...`;
+    }
+
+    async function realAIPipeCall(task) {
+      await delay(1000);
+      return `AI Pipe task '${task}' completed successfully.`;
+    }
+
+    async function jsCodeExecution(code) {
+      try {
+        const result = Function('"use strict";return (' + code + ')')();
+        return `JS Execution result: ${result}`;
+      } catch (e) {
+        return `JS Execution error: ${e.message}`;
+      }
+    }
+
+    function delay(ms) {
+      return new Promise(resolve => setTimeout(resolve, ms));
+    }
+
+    async function mainAgentLoop(userInput) {
+      if (isProcessing) {
+        showAlert("Please wait until the current response finishes.", "warning");
+        return;
+      }
+      isProcessing = true;
+      clearAlert();
+
+      addMessage('User', userInput);
+
+      let messagesForLLM = conversation.filter(m => m.sender !== 'Tool').map(m => ({
+        role: m.sender === 'User' ? 'user' : 'assistant',
+        content: m.text
+      }));
+
+      while (true) {
+        try {
+          const llmMessage = await callOpenAI(messagesForLLM);
+
+          if (llmMessage.function_call) {
+            const toolOutput = await handleToolCall(llmMessage.function_call);
+            if (toolOutput !== null) {
+              addMessage('Tool', toolOutput);
+              messagesForLLM.push({ role: 'assistant', content: toolOutput });
+            } else {
+              break;
+            }
+          } else if (llmMessage.content) {
+            addMessage('Agent', llmMessage.content);
+            break;
+          } else {
+            break;
+          }
+        } catch (err) {
+          showAlert(err.message);
+          break;
+        }
+      }
+
+      isProcessing = false;
+    }
+
+    document.getElementById('sendBtn').addEventListener('click', () => {
+      const input = document.getElementById('userInput').value.trim();
+      if (!input) return;
+      document.getElementById('userInput').value = '';
+      mainAgentLoop(input);
+    });
+
+    document.getElementById('userInput').addEventListener('keydown', e => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        document.getElementById('sendBtn').click();
+      }
+    });
+
+    addMessage('Agent', 'Hello! Type commands like:\n- search [term]\n- aipipe [task]\n- run code [JavaScript]');
+  </script>
+  <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+</body>
+</html>
